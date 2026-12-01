@@ -402,7 +402,7 @@ function absence(e, m, att, off) {
 }
 const CATS = [["acc", "Aksessuar"], ["nb", "Notebook"], ["ph", "Yangi + b/u"]];
 const empCats = e => { const c = (e && e.cats && e.cats.length) ? e.cats : CATS.map(x => x[0]); return CATS.filter(([k]) => c.includes(k)); };
-function calcPay(e, rows, fines, adv, ab) {
+function calcPay(e, rows, fines, adv, ab, extra = 0) {
   const cats = empCats(e).map(([k, name]) => {
     const r = (rows || []).find(x => x.cat === k);
     const plan = r ? Number(r.plan) : Number((e.cat_plans || {})[k] || 0);
@@ -413,8 +413,8 @@ function calcPay(e, rows, fines, adv, ab) {
   });
   const bonus = cats.reduce((x, c) => x + c.bonus, 0);
   const fixed = Number(e.base_salary || 0);
-  return {cats, fixed, bonus, fines, adv, missed: ab.missed.length, absAmt: ab.amt, daily: ab.daily,
-    net: fixed + bonus - fines - adv - ab.amt};
+  return {cats, fixed, bonus, extra, fines, adv, missed: ab.missed.length, absAmt: ab.amt, daily: ab.daily,
+    net: fixed + bonus + extra - fines - adv - ab.amt};
 }
 const catBars = (e, c) => c.cats.map(x => {
   if (x.plan <= 0) return `<div style="margin:10px 0"><div class="row"><b>${x.name}</b><span class="mu">plan yo'q</span></div></div>`;
@@ -429,6 +429,7 @@ const catBars = (e, c) => c.cats.map(x => {
 const payRows = c => `<div class="row"><span>Fiksa maosh</span><b>${money(c.fixed)}</b></div>
 <div class="mu">1 kunlik: ${money(Math.round(c.daily))}</div>
 ${c.cats.filter(x => x.plan > 0).map(x => `<div class="row"><span>${x.name} KPI (${x.pct.toFixed(1)}%)</span><b>+ ${money(x.bonus)}</b></div>`).join("") || '<div class="row"><span>KPI bonus</span><b>plan yo\'q</b></div>'}
+${c.extra > 0 ? `<div class="row"><span>Qo'shimcha bonus</span><b>+ ${money(c.extra)}</b></div>` : ""}
 <div class="row"><span>Kelmagan kunlar (${c.missed} kun)</span><b>− ${money(c.absAmt)}</b></div>
 <div class="row"><span>Shtraf</span><b>− ${money(c.fines)}</b></div>
 <div class="row"><span>Avans</span><b>− ${money(c.adv)}</b></div>
@@ -440,23 +441,26 @@ async function loadPay() {
   if (!payMonth) payMonth = tzNow().date.slice(0, 7);
   const {from, nx} = mRange(payMonth);
   try {
-    const [a, m, v, em, o] = await Promise.all([
+    const [a, m, v, em, o, bn] = await Promise.all([
       sb.from("attendance").select("work_date,fine_amount,fine_waived").eq("employee_id", me.id).gte("work_date", from).lt("work_date", nx),
       sb.from("monthly_cat").select("*").eq("employee_id", me.id).eq("month", payMonth),
       sb.from("advances").select("amount").eq("employee_id", me.id).gte("paid_on", from).lt("paid_on", nx),
       sb.from("employees").select("*").eq("id", me.id).single(),
-      sb.from("days_off").select("*").eq("employee_id", me.id).gte("day", from).lt("day", nx).order("day")]);
-    const er = a.error || m.error || v.error || em.error || o.error;
+      sb.from("days_off").select("*").eq("employee_id", me.id).gte("day", from).lt("day", nx).order("day"),
+      sb.from("bonuses").select("*").eq("employee_id", me.id).gte("given_on", from).lt("given_on", nx).order("given_on")]);
+    const er = a.error || m.error || v.error || em.error || o.error || bn.error;
     if (er) throw er;
     const e = em.data;
     const fines = a.data.filter(r => !r.fine_waived).reduce((x, r) => x + r.fine_amount, 0);
     const adv = v.data.reduce((x, r) => x + Number(r.amount), 0);
     const ab = absence(e, payMonth, a.data.map(r => r.work_date), o.data.map(r => r.day));
-    const c = calcPay(e, m.data, fines, adv, ab);
+    const extra = bn.data.reduce((x, r) => x + Number(r.amount), 0);
+    const c = calcPay(e, m.data, fines, adv, ab, extra);
     const used = o.data.filter(r => !r.by_admin).length, today = tzNow().date;
     box.innerHTML = `<div class="card"><h2>🎯 Savdo rejam</h2>
     <label>Oy<input type="month" id="pm" value="${payMonth}"></label>${catBars(e, c)}</div>
     <div class="card"><h2>💰 Oylik hisobim</h2>${payRows(c)}
+    ${bn.data.map(r => `<div class="mu">Bonus: + ${money(r.amount)}, ${r.given_on}${r.note ? ", " + esc(r.note) : ""}</div>`).join("")}
     ${ab.missed.length ? `<div class="mu" style="margin-top:6px">Kelmagan kunlar: ${ab.missed.map(d => d.slice(8)).join(", ")}</div>` : ""}</div>
     <div class="card"><h2>🏖 Dam kunlarim</h2><div class="mu">Siz belgilagan: ${used} / 2 (oyiga). Dam kuniga ham maosh to'lanadi.</div>
     ${o.data.map(r => `<div class="row"><span>${r.day}${r.by_admin ? ' <span class="tag">admin</span>' : ""}</span>${!r.by_admin && r.day >= today ? `<button class="lnk" onclick="cancelOff('${r.day}')">bekor qilish</button>` : ""}</div>`).join("") || '<div class="mu">Hali belgilanmagan</div>'}
@@ -481,14 +485,15 @@ async function tabPay() {
   const {from, nx} = mRange(repMonth);
   pane().innerHTML = `<label>Oy<input type="month" id="pmm" value="${repMonth}"></label><div id="pp"><p class="mu">Yuklanmoqda...</p></div>`;
   document.getElementById("pmm").onchange = e => { repMonth = e.target.value || repMonth; tabPay(); };
-  const [a, b, m, v, o] = await Promise.all([
+  const [a, b, m, v, o, bn] = await Promise.all([
     sb.from("employees").select("*").eq("active", true).eq("is_admin", false).order("full_name"),
     sb.from("attendance").select("employee_id,work_date,fine_amount,fine_waived").gte("work_date", from).lt("work_date", nx),
     sb.from("monthly_cat").select("*").eq("month", repMonth),
     sb.from("advances").select("*").gte("paid_on", from).lt("paid_on", nx).order("paid_on"),
-    sb.from("days_off").select("*").gte("day", from).lt("day", nx).order("day")]);
+    sb.from("days_off").select("*").gte("day", from).lt("day", nx).order("day"),
+    sb.from("bonuses").select("*").gte("given_on", from).lt("given_on", nx).order("given_on")]);
   const pp = document.getElementById("pp");
-  const er = a.error || b.error || m.error || v.error || o.error;
+  const er = a.error || b.error || m.error || v.error || o.error || bn.error;
   if (er) return pp.innerHTML = `<p class="err">${esc(er.message)}</p>`;
   if (!a.data.length) return pp.innerHTML = '<p class="mu">Hodimlar yo\'q.</p>';
   let total = 0;
@@ -499,14 +504,18 @@ async function tabPay() {
     const adv = advs.reduce((x, r) => x + Number(r.amount), 0);
     const offs = o.data.filter(r => r.employee_id === e.id);
     const ab = absence(e, repMonth, att.map(r => r.work_date), offs.map(r => r.day));
-    const c = calcPay(e, m.data.filter(r => r.employee_id === e.id), fines, adv, ab);
+    const bns = bn.data.filter(r => r.employee_id === e.id);
+    const extra = bns.reduce((x, r) => x + Number(r.amount), 0);
+    const c = calcPay(e, m.data.filter(r => r.employee_id === e.id), fines, adv, ab, extra);
     total += c.net;
     return `<div class="card"><div class="row"><b>👤 ${esc(e.full_name)}</b><b class="${c.net < 0 ? "err" : ""}">${money(c.net)}</b></div>
     ${payRows(c)}
     <details><summary class="mu">Kelmagan kunlar (${ab.missed.length})</summary>${ab.missed.map(d => `<div class="row"><span>${d}</span><button class="lnk" onclick="adminOff('${e.id}','${d}')">dam qilish</button></div>`).join("")}</details>
     <details><summary class="mu">Dam kunlari (${offs.length})</summary>${offs.map(r => `<div class="row"><span>${r.day}, ${r.by_admin ? "admin" : "hodim"}</span><button class="lnk" onclick="delOff('${r.id}')">o'chirish</button></div>`).join("")}</details>
+    <details><summary class="mu">Bonuslar (${bns.length})</summary>${bns.map(r => `<div class="row"><span>${r.given_on}${r.note ? ", " + esc(r.note) : ""}</span><span>${money(r.amount)} <button class="lnk" onclick="delBonus('${r.id}')">o'chirish</button></span></div>`).join("")}</details>
     <details><summary class="mu">Avanslar (${advs.length})</summary>${advs.map(r => `<div class="row"><span>${r.paid_on}${r.note ? ", " + esc(r.note) : ""}</span><span>${money(r.amount)} <button class="lnk" onclick="delAdv('${r.id}')">o'chirish</button></span></div>`).join("")}</details>
-    <div class="two"><button class="btn sm" onclick="addAdv('${e.id}')">Avans qo'shish</button><button class="btn sm" onclick="addOff('${e.id}')">Dam kuni qo'shish</button></div></div>`;
+    <div class="two"><button class="btn sm" onclick="addAdv('${e.id}')">Avans qo'shish</button><button class="btn sm" onclick="addOff('${e.id}')">Dam kuni qo'shish</button></div>
+    <button class="btn sm pri" onclick="addBonus('${e.id}')">🎁 Bonus qo'shish</button></div>`;
   }).join("");
   pp.innerHTML = cards + `<div class="card"><div class="row"><b>Jami to'lanadi</b><b>${money(total)}</b></div></div>`;
 }
@@ -587,6 +596,29 @@ function addAdv(id) {
     if (error) { q("#a_e").textContent = error.message; return; }
     m.close(); toast("Avans qo'shildi"); tabPay();
   };
+}
+function addBonus(id) {
+  const m = modal(`<h3>🎁 Qo'shimcha bonus</h3>
+  <label>Summa (so'm)<input type="number" id="b_s" inputmode="numeric"></label>
+  <label>Sana<input type="date" id="b_d" value="${tzNow().date}"></label>
+  <label>Izoh (ixtiyoriy, masalan: a'lo ishlagani uchun)<input id="b_n"></label>
+  <p class="err" id="b_e"></p>
+  <div class="two"><button class="btn" id="b_c">Bekor qilish</button><button class="btn pri" id="b_k">Saqlash</button></div>`);
+  const q = x => m.el.querySelector(x);
+  q("#b_c").onclick = m.close;
+  q("#b_k").onclick = async () => {
+    const amount = Math.round(+q("#b_s").value || 0);
+    if (amount <= 0) { q("#b_e").textContent = "Summani kiriting"; return; }
+    const {error} = await sb.from("bonuses").insert({employee_id: id, amount, given_on: q("#b_d").value, note: q("#b_n").value.trim() || null});
+    if (error) { q("#b_e").textContent = error.message; return; }
+    m.close(); toast("Bonus qo'shildi"); tabPay();
+  };
+}
+async function delBonus(id) {
+  if (!confirm("Bu bonusni o'chirasizmi?")) return;
+  const {error} = await sb.from("bonuses").delete().eq("id", id);
+  if (error) return toast(error.message, 1);
+  tabPay();
 }
 async function delAdv(id) {
   if (!confirm("Bu avansni o'chirasizmi?")) return;
