@@ -256,7 +256,7 @@ async function empView() {
 const getPos = () => new Promise((res, rej) => navigator.geolocation
   ? navigator.geolocation.getCurrentPosition(res, rej, {enableHighAccuracy: true, timeout: 20000, maximumAge: 0})
   : rej({code: -1}));
-async function selfie() {
+async function selfie(kind) {
   const stream = await navigator.mediaDevices.getUserMedia({video: {facingMode: "user", width: {ideal: 960}}, audio: false});
   return new Promise(res => {
     const m = modal(`<video id="vd" class="mir" autoplay playsinline muted></video><div class="two"><button class="btn" id="cx">Bekor qilish</button><button class="btn pri" id="sn">Suratga olish</button></div>`);
@@ -267,8 +267,19 @@ async function selfie() {
       if (!v.videoWidth) return;
       const w = Math.min(720, v.videoWidth), h = Math.round(v.videoHeight * w / v.videoWidth);
       const c = document.createElement("canvas"); c.width = w; c.height = h;
-      c.getContext("2d").drawImage(v, 0, 0, w, h);
-      c.toBlob(b => { stop(); res(b); }, "image/jpeg", .7);
+      const g = c.getContext("2d");
+      g.drawImage(v, 0, 0, w, h);
+      const now = new Date();
+      const tm = now.toLocaleTimeString("en-GB", {timeZone: "Asia/Tashkent"});
+      const dt = now.toLocaleDateString("en-GB", {timeZone: "Asia/Tashkent"});
+      const fs = Math.round(w / 16), bar = Math.round(fs * 2.9), pad = Math.round(fs * .35);
+      g.fillStyle = "rgba(0,0,0,.5)"; g.fillRect(0, h - bar, w, bar);
+      g.fillStyle = "#fff";
+      g.font = `700 ${fs}px system-ui, sans-serif`;
+      g.fillText(`${kind === "in" ? "KELDI" : "KETDI"}  ${tm}`, pad, h - bar + Math.round(fs * 1.15));
+      g.font = `500 ${Math.round(fs * .55)}px system-ui, sans-serif`;
+      g.fillText(`${dt}  ${me ? me.full_name : ""}`, pad, h - pad);
+      c.toBlob(b => { stop(); res(b); }, "image/jpeg", .75);
     };
   });
 }
@@ -344,7 +355,7 @@ async function act(kind) {
       if (late > 0) { reason = await askReason(late); if (reason === undefined) return; }
     }
     msg("Kamera ochilmoqda...");
-    const blob = await selfie();
+    const blob = await selfie(kind);
     if (!blob) return;
     msg("Saqlanmoqda...");
     const day = tzNow().date;
