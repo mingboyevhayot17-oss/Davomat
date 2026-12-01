@@ -65,6 +65,12 @@ th:first-child,td:first-child{text-align:left}
 .sheet video,.sheet img{width:100%;border-radius:10px;background:#000;display:block;margin:6px 0}
 .sheet video.mir{transform:scaleX(-1)}
 .pend{border-left:3px solid var(--wn)}
+.tabs{gap:2px;padding:6px 6px}
+.tabs button{display:flex;flex-direction:column;align-items:center;gap:2px;padding:7px 2px;font-size:.74rem;min-width:0}
+.tabs .ti{font-size:1.3rem;line-height:1}
+.st-ok{border-left:4px solid var(--pr)}
+.st-late{border-left:4px solid var(--wn)}
+.st-none{border-left:4px solid var(--bd)}
 .bar{position:relative;height:12px;background:var(--bd);border-radius:6px;overflow:hidden;margin:6px 0}
 .bar i{display:block;height:100%;background:var(--wn);border-radius:6px}
 .bar i.ok{background:var(--pr)}
@@ -240,8 +246,8 @@ async function empView() {
   <div class="mu">Sizning jadvalingiz: ${hm(me.work_start)} – ${hm(me.work_end)}</div>
   ${offline ? '<div class="mu">Internet yo\'q: oflayn rejim</div>' : ""}
   <div id="msg" class="msg"></div>
-  <button class="big" ${st !== "in" ? "disabled" : ""} onclick="act('in')">Keldim</button>
-  <button class="big out" ${st !== "out" ? "disabled" : ""} onclick="act('out')">Ketdim</button>
+  <button class="big" ${st !== "in" ? "disabled" : ""} onclick="act('in')">✅ Keldim</button>
+  <button class="big out" ${st !== "out" ? "disabled" : ""} onclick="act('out')">🚪 Ketdim</button>
   ${q.length ? `<div class="card pend"><b>Yuborilmagan: ${q.length} ta</b><div class="mu">${q.map(x => (x.kind === "in" ? "Keldim " : "Ketdim ") + fmtT(x.time)).join(", ")}. Internet paydo bo'lganda avtomatik yuboriladi.</div></div>` : ""}
   ${rec ? recCard(rec) : ""}<div id="pay"></div></main>`;
   tick(); clearInterval(clockTimer); clockTimer = setInterval(tick, 1000);
@@ -437,11 +443,11 @@ async function loadPay() {
     const ab = absence(e, payMonth, a.data.map(r => r.work_date), o.data.map(r => r.day));
     const c = calcPay(e, m.data, fines, adv, ab);
     const used = o.data.filter(r => !r.by_admin).length, today = tzNow().date;
-    box.innerHTML = `<div class="card"><h2>Savdo rejam</h2>
+    box.innerHTML = `<div class="card"><h2>🎯 Savdo rejam</h2>
     <label>Oy<input type="month" id="pm" value="${payMonth}"></label>${catBars(e, c)}</div>
-    <div class="card"><h2>Oylik hisobim</h2>${payRows(c)}
+    <div class="card"><h2>💰 Oylik hisobim</h2>${payRows(c)}
     ${ab.missed.length ? `<div class="mu" style="margin-top:6px">Kelmagan kunlar: ${ab.missed.map(d => d.slice(8)).join(", ")}</div>` : ""}</div>
-    <div class="card"><h2>Dam kunlarim</h2><div class="mu">Siz belgilagan: ${used} / 2 (oyiga). Dam kuniga ham maosh to'lanadi.</div>
+    <div class="card"><h2>🏖 Dam kunlarim</h2><div class="mu">Siz belgilagan: ${used} / 2 (oyiga). Dam kuniga ham maosh to'lanadi.</div>
     ${o.data.map(r => `<div class="row"><span>${r.day}${r.by_admin ? ' <span class="tag">admin</span>' : ""}</span>${!r.by_admin && r.day >= today ? `<button class="lnk" onclick="cancelOff('${r.day}')">bekor qilish</button>` : ""}</div>`).join("") || '<div class="mu">Hali belgilanmagan</div>'}
     <label>Yangi dam kuni<input type="date" id="od" value="${today}" min="${today}"></label>
     <button class="btn sm pri" onclick="markOff()">Dam kuni belgilash</button></div>`;
@@ -484,7 +490,7 @@ async function tabPay() {
     const ab = absence(e, repMonth, att.map(r => r.work_date), offs.map(r => r.day));
     const c = calcPay(e, m.data.filter(r => r.employee_id === e.id), fines, adv, ab);
     total += c.net;
-    return `<div class="card"><div class="row"><b>${esc(e.full_name)}</b><b class="${c.net < 0 ? "err" : ""}">${money(c.net)}</b></div>
+    return `<div class="card"><div class="row"><b>👤 ${esc(e.full_name)}</b><b class="${c.net < 0 ? "err" : ""}">${money(c.net)}</b></div>
     ${payRows(c)}
     <details><summary class="mu">Kelmagan kunlar (${ab.missed.length})</summary>${ab.missed.map(d => `<div class="row"><span>${d}</span><button class="lnk" onclick="adminOff('${e.id}','${d}')">dam qilish</button></div>`).join("")}</details>
     <details><summary class="mu">Dam kunlari (${offs.length})</summary>${offs.map(r => `<div class="row"><span>${r.day}, ${r.by_admin ? "admin" : "hodim"}</span><button class="lnk" onclick="delOff('${r.id}')">o'chirish</button></div>`).join("")}</details>
@@ -505,7 +511,7 @@ async function tabPlan() {
   if (!a.data.length) return pl.innerHTML = '<p class="mu">Hodimlar yo\'q.</p>';
   pl.innerHTML = a.data.map(e => {
     const c = calcPay(e, m.data.filter(r => r.employee_id === e.id), 0, 0, {missed: [], amt: 0, daily: 0});
-    return `<div class="card"><div class="row"><b>${esc(e.full_name)}</b><span class="tag">${curSign(e)}</span></div>
+    return `<div class="card"><div class="row"><b>👤 ${esc(e.full_name)}</b><span class="tag">${curSign(e)}</span></div>
     ${c.cats.map(x => `<div class="mu" style="margin-top:10px"><b>${x.name}</b></div>
     <div class="two"><label>Plan<input type="number" inputmode="numeric" id="p_${e.id}_${x.k}" value="${x.plan}"></label>
     <label>Savdo<input type="number" inputmode="numeric" id="s_${e.id}_${x.k}" value="${x.sales}"></label></div>`).join("")}
@@ -583,8 +589,8 @@ const pane = () => document.getElementById("pane");
 const setTab = k => { tab = k; adminView(); };
 async function adminView() {
   if (!repMonth) repMonth = tzNow().date.slice(0, 7);
-  app.innerHTML = `${topbar()}<nav class="tabs">${[["today","Bugun"],["report","Hisobot"],["plan","Plan"],["pay","Maosh"],["staff","Hodimlar"],["set","Ofis"]]
-    .map(([k, n]) => `<button class="${tab === k ? "on" : ""}" onclick="setTab('${k}')">${n}</button>`).join("")}</nav><main id="pane"></main>`;
+  app.innerHTML = `${topbar()}<nav class="tabs">${[["today","📅","Bugun"],["report","📊","Hisobot"],["plan","🎯","Plan"],["pay","💰","Maosh"],["staff","👤","Hodimlar"],["set","📍","Ofis"]]
+    .map(([k, ic, n]) => `<button class="${tab === k ? "on" : ""}" onclick="setTab('${k}')"><span class="ti">${ic}</span>${n}</button>`).join("")}</nav><main id="pane"></main>`;
   await ({today: tabToday, report: tabReport, plan: tabPlan, pay: tabPay, staff: tabStaff, set: tabSet})[tab]();
 }
 function recAdmin(r) {
@@ -621,7 +627,7 @@ async function photos(id) {
 function permitHtml(e, today) {
   if (e.allow_outside) return '<div class="mu" style="margin-top:6px">Radiusdan tashqarida doimiy ruxsat bor (Hodimlar bo\'limida o\'zgartiriladi)</div>';
   const on = e.outside_until && e.outside_until >= today;
-  return `<button class="btn sm ${on ? "" : "pri"}" style="margin-top:6px" onclick="togglePermit('${e.id}', ${!!on})">${on ? "Bugungi ruxsatni bekor qilish" : "Bugun radiusdan tashqarida ruxsat berish"}</button>`;
+  return `<button class="btn sm" style="margin-top:6px" onclick="togglePermit('${e.id}', ${!!on})">${on ? "✅ Bugun ruxsat berilgan (bekor qilish)" : "📍 Bugun radiusdan tashqarida ruxsat berish"}</button>`;
 }
 async function togglePermit(id, on) {
   const {error} = await sb.from("employees").update({outside_until: on ? null : tzNow().date}).eq("id", id);
@@ -636,9 +642,9 @@ async function tabToday() {
     sb.from("attendance").select("*").eq("work_date", t.date)]);
   if (a.error || b.error) return pane().innerHTML = `<p class="err">${esc((a.error || b.error).message)}</p>`;
   const by = Object.fromEntries(b.data.map(r => [r.employee_id, r]));
-  pane().innerHTML = `<h2>Bugun, ${t.date}</h2>` + (a.data.length ? a.data.map(e => {
+  pane().innerHTML = `<h2>📅 Bugun, ${t.date}</h2>` + (a.data.length ? a.data.map(e => {
     const r = by[e.id];
-    return `<div class="card"><div class="row"><b>${esc(e.full_name)}</b><span class="mu">${hm(e.work_start)}–${hm(e.work_end)}</span></div>${r ? recAdmin(r) : '<div class="mu">Hali kelmagan</div>'}${permitHtml(e, t.date)}</div>`;
+    return `<div class="card ${!r ? "st-none" : r.late_minutes > 0 ? "st-late" : "st-ok"}"><div class="row"><b>👤 ${esc(e.full_name)}</b><span class="mu">${hm(e.work_start)}–${hm(e.work_end)}</span></div>${r ? recAdmin(r) : '<div class="mu">⏳ Hali kelmagan</div>'}${permitHtml(e, t.date)}</div>`;
   }).join("") : `<p class="mu">Hodimlar yo'q. "Hodimlar" bo'limidan qo'shing.</p>`);
 }
 async function tabReport() {
@@ -664,12 +670,12 @@ async function tabReport() {
   data.forEach(r => { const n = r.employees?.full_name || "?"; (byEmp[n] ??= []).push(r); });
   const days = Object.keys(byEmp).sort().map(n => {
     const rs = byEmp[n].slice().sort((a, b) => a.work_date < b.work_date ? -1 : 1);
-    return `<h2 style="margin-top:18px">${esc(n)}</h2>` + rs.map(r => `<details class="card"><summary><div class="row"><b>${r.work_date.slice(8)}.${r.work_date.slice(5, 7)}</b><span>Keldi ${fmtT(r.check_in)}, Ketdi ${fmtT(r.check_out)}${r.late_minutes > 0 ? ` <span style="color:var(--wn)">(${r.late_minutes} daq. kech)</span>` : ""}</span></div></summary>${recAdmin(r)}</details>`).join("");
+    return `<h2 style="margin-top:18px">👤 ${esc(n)}</h2>` + rs.map(r => `<details class="card"><summary><div class="row"><b>${r.work_date.slice(8)}.${r.work_date.slice(5, 7)}</b><span>Keldi ${fmtT(r.check_in)}, Ketdi ${fmtT(r.check_out)}${r.late_minutes > 0 ? ` <span style="color:var(--wn)">(${r.late_minutes} daq. kech)</span>` : ""}</span></div></summary>${recAdmin(r)}</details>`).join("");
   }).join("");
   rp.innerHTML = `<div class="card scroll"><table><tr><th>Hodim</th><th>Kun</th><th>Kech.</th><th>Daq.</th><th>Shtraf</th></tr>
   ${Object.entries(g).map(([n, x]) => `<tr><td>${esc(n)}</td><td>${x.days}</td><td>${x.late}</td><td>${x.min}</td><td>${money(x.fine)}</td></tr>`).join("")}
   <tr><td><b>Jami</b></td><td></td><td></td><td></td><td><b>${money(total)}</b></td></tr></table></div>
-  <h2>Kunlar bo'yicha</h2>
+  <h2>🗓 Kunlar bo'yicha</h2>
   ${days}`;
 }
 const fineLabel = e => (e.fine_mode === "none" ? "shtrafsiz" : e.fine_mode === "per_minute" ? `${money(e.per_minute_amount)} / daqiqa` : "bosqichli shtraf")
@@ -679,8 +685,8 @@ async function tabStaff() {
   const {data, error} = await sb.from("employees").select("*").eq("is_admin", false).order("full_name");
   if (error) return pane().innerHTML = `<p class="err">${esc(error.message)}</p>`;
   EMP = {}; data.forEach(e => EMP[e.id] = e);
-  pane().innerHTML = `<button class="btn pri" onclick="editEmp()">Yangi hodim qo'shish</button>` + data.map(e =>
-    `<div class="card" onclick="editEmp('${e.id}')"><div class="row"><b>${esc(e.full_name)}</b>${e.active ? "" : '<span class="tag">faol emas</span>'}</div>
+  pane().innerHTML = `<button class="btn pri" onclick="editEmp()">➕ Yangi hodim qo'shish</button>` + data.map(e =>
+    `<div class="card" onclick="editEmp('${e.id}')"><div class="row"><b>👤 ${esc(e.full_name)}</b>${e.active ? "" : '<span class="tag">faol emas</span>'}</div>
     <div class="mu">${hm(e.work_start)}–${hm(e.work_end)}, ${fineLabel(e)}</div></div>`).join("");
 }
 function editEmp(id) {
@@ -760,7 +766,7 @@ function editEmp(id) {
 async function tabSet() {
   const {data: s} = await sb.from("settings").select("*").eq("id", 1).single();
   settings = s;
-  pane().innerHTML = `<h2>Ofis joylashuvi</h2>
+  pane().innerHTML = `<h2>📍 Ofis joylashuvi</h2>
   <label>Kenglik (lat)<input id="la" value="${s.office_lat}"></label>
   <label>Uzunlik (lng)<input id="lo" value="${s.office_lng}"></label>
   <label>Radius (metr)<input id="rd" type="number" inputmode="numeric" value="${s.radius_m}"></label>
