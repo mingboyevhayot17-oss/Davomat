@@ -65,6 +65,7 @@ th:first-child,td:first-child{text-align:left}
 .sheet video,.sheet img{width:100%;border-radius:10px;background:#000;display:block;margin:6px 0}
 .sheet video.mir{transform:scaleX(-1)}
 .pend{border-left:3px solid var(--wn)}
+.back{display:block;background:none;border:0;color:var(--mu);font:inherit;font-weight:600;padding:2px 0 10px}
 .tabs{gap:2px;padding:6px 6px}
 .tabs button{display:flex;flex-direction:column;align-items:center;gap:2px;padding:7px 2px;font-size:.74rem;min-width:0}
 .tabs .ti{font-size:1.3rem;line-height:1}
@@ -118,13 +119,32 @@ function toast(t, err) {
   e.textContent = t; e.className = "show" + (err ? " err" : "");
   clearTimeout(toast.t); toast.t = setTimeout(() => e.className = "", err ? 7000 : 2500);
 }
+const modals = [];
+let skipPop = 0;
 function modal(html) {
   const o = document.createElement("div");
   o.className = "ov";
-  o.innerHTML = `<div class="sheet">${html}</div>`;
+  o.innerHTML = `<div class="sheet"><button class="back" type="button">← Orqaga</button>${html}</div>`;
   document.body.appendChild(o);
-  return {el: o.firstChild, close: () => o.remove()};
+  const obj = {el: o.firstChild, close: null};
+  let closed = false;
+  obj.close = fromPop => {
+    if (closed) return;
+    closed = true; o.remove();
+    const i = modals.indexOf(obj); if (i >= 0) modals.splice(i, 1);
+    if (fromPop !== true) { skipPop++; history.back(); }
+  };
+  o.firstChild.querySelector(".back").onclick = () => obj.close();
+  modals.push(obj);
+  history.pushState({m: modals.length}, "");
+  return obj;
 }
+window.addEventListener("popstate", e => {
+  if (skipPop > 0) { skipPop--; return; }
+  if (modals.length) { modals[modals.length - 1].close(true); return; }
+  const t = e.state && e.state.tab;
+  if (t && me && me.is_admin && t !== tab) { tab = t; adminView(); }
+});
 function errText(e) {
   if (typeof GeolocationPositionError !== "undefined" && e instanceof GeolocationPositionError) {
     if (e.code === 1) return "Joylashuvga ruxsat bering: brauzer sozlamalarida joylashuvni yoqing.";
@@ -629,8 +649,9 @@ async function delAdv(id) {
 
 /* ---------- admin ---------- *//* ---------- admin ---------- */
 const pane = () => document.getElementById("pane");
-const setTab = k => { tab = k; adminView(); };
+const setTab = k => { if (k !== tab) history.pushState({tab: k}, ""); tab = k; adminView(); };
 async function adminView() {
+  if (history.state === null) history.replaceState({tab}, "");
   if (!repMonth) repMonth = tzNow().date.slice(0, 7);
   app.innerHTML = `${topbar()}<nav class="tabs">${[["today","📅","Bugun"],["report","📊","Hisobot"],["plan","🎯","Plan"],["pay","💰","Maosh"],["staff","👤","Hodimlar"],["set","📍","Ofis"]]
     .map(([k, ic, n]) => `<button class="${tab === k ? "on" : ""}" onclick="setTab('${k}')"><span class="ti">${ic}</span>${n}</button>`).join("")}</nav><main id="pane"></main>`;
@@ -646,8 +667,27 @@ function recAdmin(r) {
   ${late ? `<div class="row warn"><span>Kechikish</span><b>${r.late_minutes} daqiqa</b></div>
   <div class="row"><span>Shtraf</span><span><b class="${r.fine_waived ? "strike" : ""}">${money(r.fine_amount)}</b> ${r.fine_waived ? '<span class="tag">ozod</span>' : ""}</span></div>
   ${r.late_reason ? `<div class="reason">Sabab: ${esc(r.late_reason)}</div>` : '<div class="mu">Sabab yozilmagan</div>'}` : ""}
-  <div class="two"><button class="btn sm" onclick="photos('${r.id}')">Rasmlar</button>
-  ${late && r.fine_amount > 0 ? `<button class="btn sm ${r.fine_waived ? "" : "pri"}" onclick="waive('${r.id}',${!r.fine_waived})">${r.fine_waived ? "Shtrafni qaytarish" : "Shtrafdan ozod qilish"}</button>` : "<span></span>"}</div>`;
+  ${!late && r.fine_amount > 0 ? `<div class="row"><span>Shtraf</span><span><b class="${r.fine_waived ? "strike" : ""}">${money(r.fine_amount)}</b> ${r.fine_waived ? '<span class="tag">ozod</span>' : ""}</span></div>` : ""}
+  <div class="two"><button class="btn sm" onclick="photos('${r.id}')">📷 Rasmlar</button><button class="btn sm" onclick="editFine('${r.id}')">✏️ Shtrafni o'zgartirish</button></div>
+  ${r.fine_amount > 0 ? `<button class="btn sm ${r.fine_waived ? "" : "pri"}" onclick="waive('${r.id}',${!r.fine_waived})">${r.fine_waived ? "Shtrafni qaytarish" : "Shtrafdan ozod qilish"}</button>` : ""}`;
+}
+function editFine(id) {
+  const r = RC[id];
+  const m = modal(`<h3>✏️ Shtrafni o'zgartirish</h3>
+  <div class="mu">${r.work_date}${r.late_minutes > 0 ? `, kechikish: ${r.late_minutes} daq.` : ""}. Hozirgi shtraf: ${money(r.fine_amount)}${r.fine_waived ? " (ozod qilingan)" : ""}</div>
+  <label>Yangi shtraf summasi (so'm)<input type="number" id="ef_a" inputmode="numeric" value="${r.fine_amount}"></label>
+  <p class="mu">0 yozsangiz, shtraf bekor bo'ladi. Shu kunning shtrafi shu summaga almashadi.</p>
+  <p class="err" id="ef_e"></p>
+  <div class="two"><button class="btn" id="ef_c">Bekor qilish</button><button class="btn pri" id="ef_k">Saqlash</button></div>`);
+  const q = x => m.el.querySelector(x);
+  q("#ef_c").onclick = () => m.close();
+  q("#ef_k").onclick = async () => {
+    const amount = Math.round(+q("#ef_a").value);
+    if (!isFinite(amount) || amount < 0) { q("#ef_e").textContent = "Summani to'g'ri kiriting"; return; }
+    const {error} = await sb.from("attendance").update({fine_amount: amount, fine_waived: false}).eq("id", id);
+    if (error) { q("#ef_e").textContent = error.message; return; }
+    m.close(); toast("Shtraf o'zgartirildi"); setTimeout(() => adminView(), 50);
+  };
 }
 async function waive(id, v) {
   const {error} = await sb.from("attendance").update({fine_waived: v}).eq("id", id);
