@@ -65,6 +65,8 @@ th:first-child,td:first-child{text-align:left}
 .sheet video,.sheet img{width:100%;border-radius:10px;background:#000;display:block;margin:6px 0}
 .sheet video.mir{transform:scaleX(-1)}
 .pend{border-left:3px solid var(--wn)}
+.av{width:40px;height:40px;border-radius:50%;background:var(--pr);color:var(--prt);display:inline-flex;align-items:center;justify-content:center;font-weight:700;flex:none}
+.card .card{background:var(--bg);margin:8px 0}
 .back{display:block;background:none;border:0;color:var(--mu);font:inherit;font-weight:600;padding:2px 0 10px}
 .tabs{gap:2px;padding:6px 6px}
 .tabs button{display:flex;flex-direction:column;align-items:center;gap:2px;padding:7px 2px;font-size:.74rem;min-width:0}
@@ -76,6 +78,7 @@ th:first-child,td:first-child{text-align:left}
 .bar i{display:block;height:100%;background:var(--wn);border-radius:6px}
 .bar i.ok{background:var(--pr)}
 .bar s{position:absolute;top:0;bottom:0;width:2px;background:var(--tx);opacity:.35}
+#ver{position:fixed;left:6px;bottom:2px;font-size:10px;color:var(--mu);opacity:.55;pointer-events:none;z-index:1}
 #toast{position:fixed;left:12px;right:12px;bottom:calc(16px + env(safe-area-inset-bottom));padding:12px 14px;border-radius:10px;background:var(--tx);color:var(--bg);display:none;z-index:30}
 #toast.show{display:block}
 #toast.err{background:var(--er);color:#fff}
@@ -84,6 +87,7 @@ th:first-child,td:first-child{text-align:left}
 <body>
 <div id="app"><p class="mu" style="padding:16px">Yuklanmoqda...</p></div>
 <div id="toast"></div>
+<div id="ver">v 19.12 · 3</div>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.50.0/dist/umd/supabase.js"></script>
 <script>
 const SB_URL = "https://iqkdksbhclskuslttzid.supabase.co";
@@ -94,7 +98,7 @@ let logoImg = null;
 const sb = supabase.createClient(SB_URL, SB_KEY);
 const app = document.getElementById("app");
 let me = null, settings = null, tab = "today", clockTimer, EMP = {}, RC = {};
-let repMonth = null;
+let repMonth = null, REPDAYS = {};
 
 /* ---------- helpers ---------- */
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
@@ -104,6 +108,8 @@ const curSign = e => (e && e.plan_currency === "UZS") ? "so'm" : "$";
 const money = n => Number(n || 0).toLocaleString("ru-RU") + " so'm";
 const fmtT = iso => iso ? new Date(iso).toLocaleTimeString("en-GB", {timeZone:"Asia/Tashkent", hour:"2-digit", minute:"2-digit"}) : "—";
 const hm = s => String(s).slice(0, 5);
+const isoWdOf = ds => { const [y, m, d] = ds.split("-").map(Number); const w = new Date(Date.UTC(y, m - 1, d)).getUTCDay(); return w === 0 ? 7 : w; };
+const hoursFor = (e, ds) => { const o = ((e && e.day_hours) || {})[isoWdOf(ds)]; return o && o.s && o.e ? {s: hm(o.s), e: hm(o.e)} : {s: hm(e.work_start), e: hm(e.work_end)}; };
 const toMin = s => { const [h, m] = String(s).split(":"); return +h * 60 + +m; };
 const toEmail = l => { l = l.trim().toLowerCase(); return l.includes("@") ? l : l + "@davomat.app"; };
 function tzNow() {
@@ -178,6 +184,8 @@ const idb = () => new Promise((res, rej) => {
   r.onupgradeneeded = () => r.result.createObjectStore("q", {keyPath: "id", autoIncrement: true});
   r.onsuccess = () => res(r.result);
   r.onerror = () => rej(r.error);
+  r.onblocked = () => rej(new Error("idb blocked"));
+  setTimeout(() => rej(new Error("idb timeout")), 4000);
 });
 const tx = async (mode, fn) => {
   const db = await idb();
@@ -265,7 +273,7 @@ async function empView() {
   const hasOut = (rec && rec.check_out) || q.some(x => x.kind === "out" && x.day === t.date);
   const st = !hasIn ? "in" : (!hasOut ? "out" : "done");
   app.innerHTML = `${topbar()}<main class="emp"><div class="clock" id="clk"></div>
-  <div class="mu">Sizning jadvalingiz: ${hm(me.work_start)} – ${hm(me.work_end)}</div>
+  <div class="mu">Bugungi jadvalingiz: ${hoursFor(me, t.date).s} – ${hoursFor(me, t.date).e}</div>
   ${offline ? '<div class="mu">Internet yo\'q: oflayn rejim</div>' : ""}
   <div id="msg" class="msg"></div>
   <button class="big" ${st !== "in" ? "disabled" : ""} onclick="act('in')">✅ Keldim</button>
@@ -385,6 +393,7 @@ const askReason = late => new Promise(res => {
 });
 let busy = false, fp = null;
 function flush() { return fp || (fp = flushRun().finally(() => { fp = null; })); }
+const withTimeout = (p, ms) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new TypeError("timeout")), ms))]);
 async function flushRun() {
   const out = {sent: 0, errors: [], net: false};
   let items = [];
@@ -393,14 +402,14 @@ async function flushRun() {
     const it = items[i];
     try {
       if (!it.up) {
-        const up = await sb.storage.from("photos").upload(it.path, it.blob, {contentType: "image/jpeg"});
+        const up = await withTimeout(sb.storage.from("photos").upload(it.path, it.blob, {contentType: "image/jpeg"}), 30000);
         if (up.error && !/already exists|duplicate/i.test(up.error.message || "")) throw up.error;
         it.up = true; await qPut(it);
       }
-      const args = {p_lat: it.lat, p_lng: it.lng, p_photo: it.path, p_time: it.offline ? it.time : null};
+      const args = {p_lat: it.lat, p_lng: it.lng, p_photo: it.path, p_time: (it.offline || Date.now() - Date.parse(it.time) > 120000) ? it.time : null};
       const r = it.kind === "in"
-        ? await sb.rpc("check_in", {...args, p_reason: it.reason || null})
-        : await sb.rpc("check_out", args);
+        ? await withTimeout(sb.rpc("check_in", {...args, p_reason: it.reason || null}), 30000)
+        : await withTimeout(sb.rpc("check_out", args), 30000);
       if (r.error) throw r.error;
       await qDel(it.id); out.sent++;
     } catch (e) {
@@ -409,6 +418,7 @@ async function flushRun() {
         for (const x of items.slice(i)) { x.offline = true; await qPut(x).catch(() => {}); }
         break;
       }
+      if (/allaqachon/i.test(e.message || "")) { await qDel(it.id).catch(() => {}); out.sent++; continue; }
       out.errors.push(e.message || "Xatolik");
       await qDel(it.id).catch(() => {});
     }
@@ -444,7 +454,7 @@ async function act(kind) {
     }
     let reason = null;
     if (kind === "in") {
-      const late = tzNow().min - toMin(me.work_start);
+      const late = tzNow().min - toMin(hoursFor(me, tzNow().date).s);
       if (late > 0) { reason = await askReason(late); if (reason === undefined) return; }
     }
     msg("Kamera ochilmoqda...");
@@ -536,7 +546,7 @@ async function loadPay() {
   const {from, nx} = mRange(payMonth);
   try {
     const [a, m, v, em, o, bn] = await Promise.all([
-      sb.from("attendance").select("work_date,fine_amount,fine_waived").eq("employee_id", me.id).gte("work_date", from).lt("work_date", nx),
+      sb.from("attendance").select("work_date,fine_amount,fine_waived,late_minutes,late_reason").eq("employee_id", me.id).gte("work_date", from).lt("work_date", nx),
       sb.from("monthly_cat").select("*").eq("employee_id", me.id).eq("month", payMonth),
       sb.from("advances").select("amount").eq("employee_id", me.id).gte("paid_on", from).lt("paid_on", nx),
       sb.from("employees").select("*").eq("id", me.id).single(),
@@ -551,11 +561,15 @@ async function loadPay() {
     const extra = bn.data.reduce((x, r) => x + Number(r.amount), 0);
     const c = calcPay(e, m.data, fines, adv, ab, extra);
     const used = o.data.filter(r => !r.by_admin).length, today = tzNow().date;
+    const fl = a.data.filter(r => r.fine_amount > 0 || r.late_minutes > 0).sort((x, y) => x.work_date < y.work_date ? -1 : 1);
     box.innerHTML = `<div class="card"><h2>🎯 Savdo rejam</h2>
     <label>Oy<input type="month" id="pm" value="${payMonth}"></label>${catBars(e, c)}</div>
     <div class="card"><h2>💰 Oylik hisobim</h2>${payRows(c)}
     ${bn.data.map(r => `<div class="mu">Bonus: + ${money(r.amount)}, ${r.given_on}${r.note ? ", " + esc(r.note) : ""}</div>`).join("")}
     ${ab.missed.length ? `<div class="mu" style="margin-top:6px">Kelmagan kunlar: ${ab.missed.map(d => d.slice(8)).join(", ")}</div>` : ""}</div>
+    <div class="card"><h2>💸 Shtraflarim</h2>
+    ${fl.map(r => `<div class="row"><span>${r.work_date.slice(8)}.${r.work_date.slice(5, 7)}${r.late_minutes > 0 ? `, ${r.late_minutes} daq. kech` : ""}${r.fine_waived ? ' <span class="tag">ozod qilingan</span>' : ""}</span><b class="${r.fine_waived ? "strike" : ""}">${money(r.fine_amount)}</b></div>${r.late_reason ? `<div class="mu" style="font-size:.85rem">Sabab: ${esc(r.late_reason)}</div>` : ""}`).join("") || '<div class="mu">Bu oyda shtraf yo\'q 👍</div>'}
+    <div class="row" style="margin-top:6px;border-top:1px solid var(--bd);padding-top:8px"><b>Jami shtraf</b><b>${money(fines)}</b></div></div>
     <div class="card"><h2>🏖 Dam kunlarim</h2><div class="mu">Siz belgilagan: ${used} / 2 (oyiga). Dam kuniga ham maosh to'lanadi.</div>
     ${o.data.map(r => `<div class="row"><span>${r.day}${r.by_admin ? ' <span class="tag">admin</span>' : ""}</span>${!r.by_admin && r.day >= today ? `<button class="lnk" onclick="cancelOff('${r.day}')">bekor qilish</button>` : ""}</div>`).join("") || '<div class="mu">Hali belgilanmagan</div>'}
     <label>Yangi dam kuni<input type="date" id="od" value="${today}" min="${today}"></label>
@@ -604,7 +618,7 @@ async function tabPay() {
     total += c.net;
     return `<div class="card"><div class="row"><b>👤 ${esc(e.full_name)}</b><b class="${c.net < 0 ? "err" : ""}">${money(c.net)}</b></div>
     ${payRows(c)}
-    <details><summary class="mu">Kelmagan kunlar (${ab.missed.length})</summary>${ab.missed.map(d => `<div class="row"><span>${d}</span><button class="lnk" onclick="adminOff('${e.id}','${d}')">dam qilish</button></div>`).join("")}</details>
+    <details><summary class="mu">Kelmagan kunlar (${ab.missed.length})</summary>${ab.missed.map(d => `<div class="row"><span>${d}</span><span><button class="lnk" onclick="markAtt('${e.id}','${d}')">keldi qilish</button> <button class="lnk" onclick="adminOff('${e.id}','${d}')">dam qilish</button></span></div>`).join("")}</details>
     <details><summary class="mu">Dam kunlari (${offs.length})</summary>${offs.map(r => `<div class="row"><span>${r.day}, ${r.by_admin ? "admin" : "hodim"}</span><button class="lnk" onclick="delOff('${r.id}')">o'chirish</button></div>`).join("")}</details>
     <details><summary class="mu">Bonuslar (${bns.length})</summary>${bns.map(r => `<div class="row"><span>${r.given_on}${r.note ? ", " + esc(r.note) : ""}</span><span>${money(r.amount)} <button class="lnk" onclick="delBonus('${r.id}')">o'chirish</button></span></div>`).join("")}</details>
     <details><summary class="mu">Avanslar (${advs.length})</summary>${advs.map(r => `<div class="row"><span>${r.paid_on}${r.note ? ", " + esc(r.note) : ""}</span><span>${money(r.amount)} <button class="lnk" onclick="delAdv('${r.id}')">o'chirish</button></span></div>`).join("")}</details>
@@ -743,6 +757,7 @@ function recAdmin(r) {
   ${r.late_reason ? `<div class="reason">Sabab: ${esc(r.late_reason)}</div>` : '<div class="mu">Sabab yozilmagan</div>'}` : ""}
   ${!late && r.fine_amount > 0 ? `<div class="row"><span>Shtraf</span><span><b class="${r.fine_waived ? "strike" : ""}">${money(r.fine_amount)}</b> ${r.fine_waived ? '<span class="tag">ozod</span>' : ""}</span></div>` : ""}
   <div class="two"><button class="btn sm" onclick="photos('${r.id}')">📷 Rasmlar</button><button class="btn sm" onclick="editFine('${r.id}')">✏️ Shtrafni o'zgartirish</button></div>
+  <button class="btn sm" onclick="markAtt('${r.employee_id}','${r.work_date}')">${r.check_out ? "🕘 Keldi/Ketdi vaqtini o'zgartirish" : "🚪 Ketdi belgilash"}</button>
   ${r.fine_amount > 0 ? `<button class="btn sm ${r.fine_waived ? "" : "pri"}" onclick="waive('${r.id}',${!r.fine_waived})">${r.fine_waived ? "Shtrafni qaytarish" : "Shtrafdan ozod qilish"}</button>` : ""}`;
 }
 function editFine(id) {
@@ -760,13 +775,161 @@ function editFine(id) {
     if (!isFinite(amount) || amount < 0) { q("#ef_e").textContent = "Summani to'g'ri kiriting"; return; }
     const {error} = await sb.from("attendance").update({fine_amount: amount, fine_waived: false}).eq("id", id);
     if (error) { q("#ef_e").textContent = error.message; return; }
-    m.close(); toast("Shtraf o'zgartirildi"); setTimeout(() => adminView(), 50);
+    closeAllModals(); toast("Shtraf o'zgartirildi"); setTimeout(() => adminView(), 50);
+  };
+}
+function closeAllModals() {
+  const n = modals.length; if (!n) return;
+  while (modals.length) modals[modals.length - 1].close(true);
+  skipPop++; history.go(-n);
+}
+const tMin = iso => { const [h, m] = new Date(iso).toLocaleTimeString("en-GB", {timeZone: "Asia/Tashkent", hour: "2-digit", minute: "2-digit"}).split(":").map(Number); return h * 60 + m; };
+const fmtMin = x => { const r = Math.round(x); return `${String(Math.floor(r / 60)).padStart(2, "0")}:${String(r % 60).padStart(2, "0")}`; };
+const fmtDur = ms => { const r = Math.round(ms / 60000); return `${Math.floor(r / 60)} soat ${r % 60} daq.`; };
+const kv = (k, v) => `<div class="row"><span>${k}</span><b>${v}</b></div>`;
+function statsHtml(rs) {
+  const ins = rs.filter(r => r.check_in), outs = rs.filter(r => r.check_out);
+  const late = rs.filter(r => r.late_minutes > 0), lateMin = late.reduce((x, r) => x + r.late_minutes, 0);
+  const fines = rs.filter(r => !r.fine_waived).reduce((x, r) => x + r.fine_amount, 0);
+  const waived = rs.filter(r => r.fine_waived).reduce((x, r) => x + r.fine_amount, 0);
+  const both = rs.filter(r => r.check_in && r.check_out);
+  const worked = both.reduce((x, r) => x + (Date.parse(r.check_out) - Date.parse(r.check_in)), 0);
+  const avg = a => a.length ? fmtMin(a.reduce((x, v) => x + v, 0) / a.length) : "—";
+  const inM = ins.map(r => tMin(r.check_in));
+  return `<div class="card">
+  ${kv("Ishga kelgan kunlar", rs.length)}
+  ${kv("O'z vaqtida kelgan", rs.length - late.length)}
+  ${kv("Kechikkan kunlar", late.length)}
+  ${kv("Jami kechikish", lateMin + " daq.")}
+  ${kv("O'rtacha kechikish", late.length ? Math.round(lateMin / late.length) + " daq." : "—")}
+  </div><div class="card">
+  ${kv("O'rtacha kelish vaqti", avg(inM))}
+  ${kv("Eng erta / eng kech kelgan", inM.length ? fmtMin(Math.min(...inM)) + " / " + fmtMin(Math.max(...inM)) : "—")}
+  ${kv("O'rtacha ketish vaqti", avg(outs.map(r => tMin(r.check_out))))}
+  ${kv("Jami ishlagan vaqt", both.length ? fmtDur(worked) : "—")}
+  ${kv("Kuniga o'rtacha", both.length ? fmtDur(worked / both.length) : "—")}
+  ${kv("Ketish belgilanmagan kunlar", rs.filter(r => r.check_in && !r.check_out).length)}
+  </div><div class="card">
+  ${kv("Jami shtraf", money(fines))}
+  ${waived > 0 ? kv("Ozod qilingan shtraf", money(waived)) : ""}
+  ${kv("Radiusdan tashqarida", rs.filter(r => r.in_outside || r.out_outside).length + " kun")}
+  ${kv("Oflayn yozilgan", rs.filter(r => r.is_offline).length + " kun")}
+  </div>`;
+}
+function empStats(enc) {
+  const n = decodeURIComponent(enc), rs = REPDAYS[n] || [];
+  const m = modal(`<h3>📈 ${esc(n)}</h3><div class="mu">${repMonth}: umumiy ko'rsatkichlar</div>${statsHtml(rs)}
+  <button class="btn pri" id="es_d">📅 Kunlar ro'yxati</button>
+  <button class="btn" id="es_c">Yopish</button>`);
+  m.el.querySelector("#es_d").onclick = () => empDays(enc);
+  m.el.querySelector("#es_c").onclick = () => m.close();
+}
+const encN = n => encodeURIComponent(n).replace(/'/g, "%27");
+function daysModal(n, rs0, month) {
+  const rs = rs0.slice().sort((a, b) => a.work_date < b.work_date ? -1 : 1);
+  const late = rs.filter(r => r.late_minutes > 0).length;
+  const m = modal(`<h3>👤 ${esc(n)}</h3>
+  <div class="mu">${month}: ${rs.length} kun ishga kelgan, ${late} kun kechikkan</div>
+  ${rs.map(r => `<details class="card"><summary><div class="row"><b>${r.work_date.slice(8)}.${r.work_date.slice(5, 7)}</b><span>Keldi ${fmtT(r.check_in)}, Ketdi ${fmtT(r.check_out)}${r.late_minutes > 0 ? ` <span style="color:var(--wn)">(${r.late_minutes} daq. kech)</span>` : ""}</span></div></summary>${recAdmin(r)}</details>`).join("") || '<p class="mu">Bu oyda yozuv yo\'q.</p>'}
+  <button class="btn" id="ed_c">Yopish</button>`);
+  m.el.querySelector("#ed_c").onclick = () => m.close();
+}
+function empDays(enc) { const n = decodeURIComponent(enc); daysModal(n, REPDAYS[n] || [], repMonth); }
+
+const avatar = n => `<span class="av">${esc((n || "?").trim().charAt(0).toUpperCase())}</span>`;
+async function empProfile(id, month) {
+  const e = EMP[id]; if (!e) return;
+  let cur = month || repMonth, rows = [];
+  const sun = (e.day_hours || {})[7] ? `, Yak ${hm(e.day_hours[7].s)}–${hm(e.day_hours[7].e)}` : "";
+  const today = tzNow().date;
+  const outs = e.allow_outside ? "doimiy ruxsat" : (e.outside_until && e.outside_until >= today ? "bugun ruxsat" : "yo'q");
+  const m = modal(`<div class="row" style="justify-content:flex-start;gap:12px;margin-bottom:6px">${avatar(e.full_name)}<div><h3 style="margin:0">${esc(e.full_name)}</h3><div class="mu">${e.active ? "Faol hodim" : "Faol emas"}</div></div></div>
+  <div class="card">
+  ${kv("Ish vaqti", hm(e.work_start) + "–" + hm(e.work_end) + sun)}
+  ${kv("Ish kunlari", (e.work_days && e.work_days.length ? e.work_days : [1, 2, 3, 4, 5, 6]).map(d => WD[d - 1]).join(", "))}
+  ${kv("Fiksa maosh", money(e.base_salary))}
+  ${kv("Shtraf qoidasi", fineLabel(e))}
+  ${kv("Yo'nalishlar", empCats(e).map(x => x[1]).join(", "))}
+  ${kv("Savdo plani valyutasi", e.plan_currency === "UZS" ? "so'm" : "dollar ($)")}
+  ${kv("Ishga kirgan sana", e.start_date || "—")}
+  ${kv("Radiusdan tashqarida", outs)}
+  </div>
+  <label>Oy<input type="month" id="pf_m" value="${cur}"></label>
+  <div id="pf_b"><p class="mu">Yuklanmoqda...</p></div>
+  <button class="btn pri" id="pf_d">📅 Kunlar ro'yxati</button>
+  <button class="btn" id="pf_t">🕘 Keldi / Ketdi belgilash</button>
+  <button class="btn" id="pf_e">✏️ Tahrirlash</button>`);
+  const load = async mo => {
+    cur = mo;
+    const {from, nx} = mRange(mo);
+    const {data, error} = await sb.from("attendance").select("*").eq("employee_id", id).gte("work_date", from).lt("work_date", nx).order("work_date");
+    rows = data || [];
+    m.el.querySelector("#pf_b").innerHTML = error ? `<p class="err">${esc(error.message)}</p>` : statsHtml(rows);
+  };
+  m.el.querySelector("#pf_m").onchange = ev => { if (ev.target.value) load(ev.target.value); };
+  m.el.querySelector("#pf_d").onclick = () => daysModal(e.full_name, rows, cur);
+  m.el.querySelector("#pf_t").onclick = () => markAtt(id, today);
+  m.el.querySelector("#pf_e").onclick = () => editEmp(id);
+  load(cur);
+}
+
+function fineFor(e, late) {
+  const fm = Math.max(0, late - (e.grace_minutes || 0));
+  if (fm <= 0 || e.fine_mode === "none") return 0;
+  if (e.fine_mode === "per_minute") return fm * (e.per_minute_amount || 0);
+  const t = (e.tiers || []).find(x => fm >= x.from && fm <= x.to);
+  return t ? Number(t.amount) : 0;
+}
+const lateMinFor = (e, d, hhmm) => Math.max(0, toMin(hhmm) - toMin(hoursFor(e, d).s));
+async function markAtt(empId, date) {
+  const [a, b] = await Promise.all([
+    sb.from("employees").select("*").eq("id", empId).single(),
+    sb.from("attendance").select("*").eq("employee_id", empId).eq("work_date", date).maybeSingle()]);
+  const e = a.data, ex = b.data;
+  if (!e) return toast("Hodim topilmadi", 1);
+  const h = hoursFor(e, date);
+  const m = modal(`<h3>🕘 Keldi / Ketdi belgilash</h3>
+  <div class="mu">${esc(e.full_name)}. Jadval: ${h.s}–${h.e}. ${ex ? "Bu kunda yozuv bor, vaqtlarni o'zgartirasiz." : "Bu kunda yozuv yo'q, yangi yozuv yaratiladi."}</div>
+  <label>Sana<input type="date" id="ma_d" value="${date}"></label>
+  <div class="two"><label>Keldi vaqti<input type="time" id="ma_i" value="${ex && ex.check_in ? fmtT(ex.check_in) : ""}"></label>
+  <label>Ketdi vaqti<input type="time" id="ma_o" value="${ex && ex.check_out ? fmtT(ex.check_out) : ""}"></label></div>
+  <label>Izoh (ixtiyoriy)<input id="ma_n" placeholder="Masalan: Ketdim bosishni unutgan"></label>
+  <p class="mu">Keldi vaqti kiritilsa, kechikish va shtraf hodimning jadvaliga qarab qayta hisoblanadi.</p>
+  <p class="err" id="ma_e"></p>
+  <div class="two"><button class="btn" id="ma_c">Bekor qilish</button><button class="btn pri" id="ma_k">Saqlash</button></div>`);
+  const q = x => m.el.querySelector(x), err = t => { q("#ma_e").textContent = t; };
+  q("#ma_c").onclick = () => m.close();
+  q("#ma_k").onclick = async () => {
+    const d = q("#ma_d").value, ti = q("#ma_i").value, to = q("#ma_o").value, note = q("#ma_n").value.trim();
+    err("");
+    if (!d) return err("Sanani tanlang");
+    if (!ti && !to) return err("Kamida keldi yoki ketdi vaqtini yozing");
+    if (ti && to && to <= ti) return err("Ketdi vaqti keldi vaqtidan keyin bo'lsin");
+    q("#ma_k").disabled = true;
+    const iso = t => new Date(`${d}T${t}:00+05:00`).toISOString();
+    const {data: cur} = await sb.from("attendance").select("*").eq("employee_id", empId).eq("work_date", d).maybeSingle();
+    let error;
+    if (!cur) {
+      if (!ti) { q("#ma_k").disabled = false; return err("Bu kunda yozuv yo'q: avval keldi vaqtini yozing"); }
+      const late = lateMinFor(e, d, ti);
+      ({error} = await sb.from("attendance").insert({employee_id: empId, work_date: d, check_in: iso(ti), check_out: to ? iso(to) : null,
+        late_minutes: late, fine_amount: fineFor(e, late), late_reason: note || "Admin belgilagan"}));
+    } else {
+      const upd = {};
+      if (ti) { const late = lateMinFor(e, d, ti); Object.assign(upd, {check_in: iso(ti), late_minutes: late, fine_amount: fineFor(e, late)}); }
+      if (to) upd.check_out = iso(to);
+      if (note) upd.late_reason = note;
+      ({error} = await sb.from("attendance").update(upd).eq("id", cur.id));
+    }
+    if (error) { q("#ma_k").disabled = false; return err(error.message); }
+    closeAllModals(); toast("Saqlandi"); adminView();
   };
 }
 async function waive(id, v) {
   const {error} = await sb.from("attendance").update({fine_waived: v}).eq("id", id);
   if (error) return toast(error.message, 1);
   toast(v ? "Shtrafdan ozod qilindi" : "Shtraf qaytarildi");
+  closeAllModals();
   adminView();
 }
 async function photos(id) {
@@ -801,7 +964,7 @@ async function tabToday() {
   const by = Object.fromEntries(b.data.map(r => [r.employee_id, r]));
   pane().innerHTML = `<h2>📅 Bugun, ${t.date}</h2>` + (a.data.length ? a.data.map(e => {
     const r = by[e.id];
-    return `<div class="card ${!r ? "st-none" : r.late_minutes > 0 ? "st-late" : "st-ok"}"><div class="row"><b>👤 ${esc(e.full_name)}</b><span class="mu">${hm(e.work_start)}–${hm(e.work_end)}</span></div>${r ? recAdmin(r) : '<div class="mu">⏳ Hali kelmagan</div>'}${permitHtml(e, t.date)}</div>`;
+    return `<div class="card ${!r ? "st-none" : r.late_minutes > 0 ? "st-late" : "st-ok"}"><div class="row"><b>👤 ${esc(e.full_name)}</b><span class="mu">${hoursFor(e, t.date).s}–${hoursFor(e, t.date).e}</span></div>${r ? recAdmin(r) : `<div class="mu">⏳ Hali kelmagan</div><button class="btn sm" onclick="markAtt('${e.id}','${t.date}')">🕘 Keldi belgilash</button>`}${permitHtml(e, t.date)}</div>`;
   }).join("") : `<p class="mu">Hodimlar yo'q. "Hodimlar" bo'limidan qo'shing.</p>`);
 }
 async function tabReport() {
@@ -825,14 +988,22 @@ async function tabReport() {
   const total = Object.values(g).reduce((s, x) => s + x.fine, 0);
   const byEmp = {};
   data.forEach(r => { const n = r.employees?.full_name || "?"; (byEmp[n] ??= []).push(r); });
+  REPDAYS = byEmp;
   const days = Object.keys(byEmp).sort().map(n => {
     const rs = byEmp[n].slice().sort((a, b) => a.work_date < b.work_date ? -1 : 1);
-    return `<h2 style="margin-top:18px">👤 ${esc(n)}</h2>` + rs.map(r => `<details class="card"><summary><div class="row"><b>${r.work_date.slice(8)}.${r.work_date.slice(5, 7)}</b><span>Keldi ${fmtT(r.check_in)}, Ketdi ${fmtT(r.check_out)}${r.late_minutes > 0 ? ` <span style="color:var(--wn)">(${r.late_minutes} daq. kech)</span>` : ""}</span></div></summary>${recAdmin(r)}</details>`).join("");
+    const late = rs.filter(r => r.late_minutes > 0), lateMin = late.reduce((x, r) => x + r.late_minutes, 0);
+    const fine = rs.filter(r => !r.fine_waived).reduce((x, r) => x + r.fine_amount, 0);
+    return `<details class="card"><summary><div class="row"><b>👤 ${esc(n)}</b><span class="mu">${rs.length} kun ▾</span></div>
+    <div class="mu" style="font-size:.88rem">Kechikkan: ${late.length} kun (${lateMin} daq.) · Shtraf: ${money(fine)}</div></summary>
+    <button class="btn sm" style="margin-top:8px" onclick="empStats('${encN(n)}')">📈 Umumiy ko'rsatkichlar</button>
+    ${rs.map(r => `<details class="card"><summary><div class="row"><b>${r.work_date.slice(8)}.${r.work_date.slice(5, 7)}</b><span>Keldi ${fmtT(r.check_in)}, Ketdi ${fmtT(r.check_out)}${r.late_minutes > 0 ? ` <span style="color:var(--wn)">(${r.late_minutes} daq. kech)</span>` : ""}</span></div></summary>${recAdmin(r)}</details>`).join("")}</details>`;
   }).join("");
   rp.innerHTML = `<div class="card scroll"><table><tr><th>Hodim</th><th>Kun</th><th>Kech.</th><th>Daq.</th><th>Shtraf</th></tr>
-  ${Object.entries(g).map(([n, x]) => `<tr><td>${esc(n)}</td><td>${x.days}</td><td>${x.late}</td><td>${x.min}</td><td>${money(x.fine)}</td></tr>`).join("")}
+  ${Object.entries(g).map(([n, x]) => `<tr style="cursor:pointer" onclick="empDays('${encN(n)}')"><td>▸ ${esc(n)}</td><td>${x.days}</td><td>${x.late}</td><td>${x.min}</td><td>${money(x.fine)}</td></tr>`).join("")}
   <tr><td><b>Jami</b></td><td></td><td></td><td></td><td><b>${money(total)}</b></td></tr></table></div>
+  <div class="mu" style="margin:-4px 0 8px;font-size:.85rem">Hodim qatorini bosing: kunlar bo'yicha kelish-ketish vaqti ochiladi.</div>
   <h2>🗓 Kunlar bo'yicha</h2>
+  <div class="mu" style="margin:-4px 0 4px;font-size:.85rem">Hodimni bosing: har kunlik kelish-ketish ochiladi.</div>
   ${days}`;
 }
 const fineLabel = e => (e.fine_mode === "none" ? "shtrafsiz" : e.fine_mode === "per_minute" ? `${money(e.per_minute_amount)} / daqiqa` : "bosqichli shtraf")
@@ -843,17 +1014,19 @@ async function tabStaff() {
   if (error) return pane().innerHTML = `<p class="err">${esc(error.message)}</p>`;
   EMP = {}; data.forEach(e => EMP[e.id] = e);
   pane().innerHTML = `<button class="btn pri" onclick="editEmp()">➕ Yangi hodim qo'shish</button>` + data.map(e =>
-    `<div class="card" onclick="editEmp('${e.id}')"><div class="row"><b>👤 ${esc(e.full_name)}</b>${e.active ? "" : '<span class="tag">faol emas</span>'}</div>
-    <div class="mu">${hm(e.work_start)}–${hm(e.work_end)}, ${fineLabel(e)}</div></div>`).join("");
+    `<div class="card" style="cursor:pointer" onclick="empProfile('${e.id}')"><div class="row" style="justify-content:flex-start;gap:12px">${avatar(e.full_name)}<div style="min-width:0;flex:1"><div class="row"><b>${esc(e.full_name)}</b>${e.active ? "" : '<span class="tag">faol emas</span>'}</div>
+    <div class="mu" style="font-size:.88rem">${hm(e.work_start)}–${hm(e.work_end)}${(e.day_hours || {})[7] ? `, Yak ${hm(e.day_hours[7].s)}–${hm(e.day_hours[7].e)}` : ""} · ${fineLabel(e)}</div></div><span class="mu">▸</span></div></div>`).join("");
 }
 function editEmp(id) {
-  const e = id ? EMP[id] : {full_name: "", work_start: "09:00", work_end: "18:00", fine_mode: "per_minute", per_minute_amount: 0, grace_minutes: 0, tiers: [], base_salary: 0, sales_plan: 0, kpi_tiers: [], work_days: [1, 2, 3, 4, 5, 6], start_date: null, allow_outside: false, plan_currency: "USD", active: true};
+  const e = id ? EMP[id] : {full_name: "", work_start: "09:00", work_end: "18:00", fine_mode: "per_minute", per_minute_amount: 0, grace_minutes: 0, tiers: [], base_salary: 0, sales_plan: 0, kpi_tiers: [], work_days: [1, 2, 3, 4, 5, 6], start_date: null, day_hours: {}, allow_outside: false, plan_currency: "USD", active: true};
   const opt = (v, n) => `<option value="${v}" ${e.fine_mode === v ? "selected" : ""}>${n}</option>`;
   const m = modal(`<h3>${id ? "Hodimni tahrirlash" : "Yangi hodim"}</h3>
   <label>Ism-familiya<input id="f_n" value="${esc(e.full_name)}"></label>
   ${id ? "" : `<label>Login (lotin harflarida)<input id="f_l" autocapitalize="none" placeholder="ali"></label>
   <label>PIN-kod (6 ta raqam)<input id="f_p" inputmode="numeric" maxlength="6"></label>`}
   <div class="two"><label>Kelish vaqti<input type="time" id="f_s" value="${hm(e.work_start)}"></label><label>Ketish vaqti<input type="time" id="f_e" value="${hm(e.work_end)}"></label></div>
+  <div class="mu" style="margin-top:8px;font-size:.92rem">Yakshanba boshqacha bo'lsa (bo'sh qoldirsangiz, oddiy vaqt):</div>
+  <div class="two"><label>Yakshanba: kelish<input type="time" id="f_ys" value="${(e.day_hours || {})[7] ? hm(e.day_hours[7].s) : ""}"></label><label>Yakshanba: ketish<input type="time" id="f_ye" value="${(e.day_hours || {})[7] ? hm(e.day_hours[7].e) : ""}"></label></div>
   <label>Shtraf turi<select id="f_m">${opt("per_minute", "Daqiqasiga")}${opt("tiered", "Bosqichli")}${opt("none", "Shtrafsiz")}</select></label>
   <label>Daqiqasiga shtraf (so'm)<input type="number" id="f_a" inputmode="numeric" value="${e.per_minute_amount}"></label>
   <label>Imtiyozli vaqt (daqiqa)<input type="number" id="f_g" inputmode="numeric" value="${e.grace_minutes}"></label>
@@ -897,9 +1070,11 @@ function editEmp(id) {
     if (!cats.length) { fe.textContent = "Kamida bitta yo'nalishni tanlang"; return; }
     const wd = [...q("#f_wd").querySelectorAll("input:checked")].map(x => +x.dataset.d);
     if (!wd.length) { fe.textContent = "Kamida bitta ish kunini belgilang"; return; }
+    const dh = {...(id && EMP[id] && EMP[id].day_hours ? EMP[id].day_hours : {})};
+    if (q("#f_ys").value && q("#f_ye").value) dh[7] = {s: q("#f_ys").value, e: q("#f_ye").value}; else delete dh[7];
     const row = {full_name: name, work_start: q("#f_s").value, work_end: q("#f_e").value, fine_mode: q("#f_m").value,
       per_minute_amount: +q("#f_a").value || 0, grace_minutes: +q("#f_g").value || 0, tiers,
-      base_salary: Math.round(+q("#f_b").value || 0), cat_plans, cat_kpi, cats, work_days: wd, start_date: q("#f_sd").value || null, allow_outside: q("#f_ao").checked, plan_currency: q("#f_cu").value};
+      base_salary: Math.round(+q("#f_b").value || 0), cat_plans, cat_kpi, cats, work_days: wd, day_hours: dh, start_date: q("#f_sd").value || null, allow_outside: q("#f_ao").checked, plan_currency: q("#f_cu").value};
     q("#s").disabled = true;
     if (id) {
       row.active = q("#f_x").checked;
@@ -917,7 +1092,7 @@ function editEmp(id) {
       if (e2) { fe.textContent = e2.message; q("#s").disabled = false; return; }
       toast(u.session ? "Hodim qo'shildi" : "Hodim qo'shildi, lekin Supabase'da \"Confirm email\" yoqilgan. Uni o'chiring.", !u.session);
     }
-    m.close(); tabStaff();
+    closeAllModals(); tabStaff();
   };
 }
 async function tabSet() {
@@ -948,7 +1123,7 @@ async function tabSet() {
   };
 }
 
-if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
+if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js", {updateViaCache: "none"}).then(r => r.update()).catch(() => {});
 window.addEventListener("online", () => bgSync());
 setInterval(() => bgSync(), 30000);
 boot();
